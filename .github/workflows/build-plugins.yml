@@ -97,9 +97,15 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "selected=$SELECTED" >> "$GITHUB_OUTPUT"
 
+      - name: Cache Android OpenSSL (for Slipstream)
+        uses: actions/cache@v4
+        with:
+          path: ~/android-openssl
+          key: openssl-android-3.0.15
+
       - name: Fetch & compile upstream protocol engines
         run: |
-          chmod +x scripts/fetch-engines.sh scripts/build-plugin-apk.sh
+          chmod +x scripts/fetch-engines.sh scripts/build-plugin-apk.sh scripts/build-openssl-android.sh
           ./scripts/fetch-engines.sh "${{ steps.meta.outputs.selected }}"
 
       - name: Build plugin APKs

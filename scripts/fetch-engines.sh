@@ -91,12 +91,19 @@ fetch_naive() {
 build_slipnet() {
   local tag="v0.1.1"
   local clone_dir="$SRC_DIR/slipstream-rust"
+  local ssl_dir="${OPENSSL_ANDROID_DIR:-$HOME/android-openssl/android-ssl}"
   echo "=== Building Slipstream-Rust ($tag) for Android ==="
+  "$ROOT_DIR/scripts/build-openssl-android.sh"
   rm -rf "$clone_dir"
   git clone --depth 1 --recursive --branch "$tag" "https://github.com/Mygod/slipstream-rust.git" "$clone_dir"
   export PATH="$NDK_BIN:$PATH"
   export ANDROID_NDK_ROOT="$NDK_DIR"
   export ANDROID_NDK_HOME="$NDK_DIR"
+  export ANDROID_PLATFORM=24
+  export OPENSSL_NO_VENDOR=1
+  export OPENSSL_STATIC=1
+  export OPENSSL_USE_STATIC_LIBS=TRUE
+
   export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
   export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
   export RANLIB_aarch64_linux_android="$NDK_BIN/llvm-ranlib"
@@ -114,9 +121,17 @@ build_slipnet() {
 
   for ABI in arm64-v8a armeabi-v7a x86_64; do
     local target="${ABI_RUST[$ABI]}"
+    local abi_ssl="$ssl_dir/$ABI"
     (
       cd "$clone_dir"
-      cargo build --release --target "$target" -p slipstream-client --features openssl-vendored,picoquic-minimal-build
+      rm -rf "$clone_dir/.picoquic-build"
+      export ANDROID_ABI="$ABI"
+      export OPENSSL_ROOT_DIR="$abi_ssl"
+      export OPENSSL_INCLUDE_DIR="$abi_ssl/include"
+      export OPENSSL_LIB_DIR="$abi_ssl/lib"
+      export OPENSSL_SSL_LIBRARY="$abi_ssl/lib/libssl.a"
+      export OPENSSL_CRYPTO_LIBRARY="$abi_ssl/lib/libcrypto.a"
+      cargo build --release --target "$target" -p slipstream-client --features openssl-static,picoquic-minimal-build
     )
     mkdir -p "$ENGINES_DIR/slipnet/$ABI"
     cp "$clone_dir/target/$target/release/slipstream-client" "$ENGINES_DIR/slipnet/$ABI/libslipnet_engine.so"
