@@ -126,6 +126,8 @@ build_slipnet() {
       cd "$clone_dir"
       rm -rf "$clone_dir/.picoquic-build"
       export ANDROID_ABI="$ABI"
+      export RUST_ANDROID_GRADLE_CC="${ABI_CC[$ABI]}"
+      export RUST_ANDROID_GRADLE_AR="$NDK_BIN/llvm-ar"
       export OPENSSL_ROOT_DIR="$abi_ssl"
       export OPENSSL_INCLUDE_DIR="$abi_ssl/include"
       export OPENSSL_LIB_DIR="$abi_ssl/lib"
