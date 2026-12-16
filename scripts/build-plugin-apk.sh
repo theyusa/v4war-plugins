@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Packages a single V4War external protocol plugin APK using Android SDK build-tools
-# (aapt2 + zipalign + apksigner) and Android NDK C-shared Go PIE native binaries.
+# (aapt2 + zipalign + apksigner), compiling its Go SPI launcher and bundling the real
+# upstream protocol engine binary under lib/<abi>/.
 #
 # Usage: ./scripts/build-plugin-apk.sh <plugin_id> [version] [version_code]
 
@@ -29,12 +30,7 @@ LABEL="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["label"])' "
 BINARY="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["binary"])' "$META_JSON")"
 SCHEMES="$(python3 -c 'import json,sys; print(",".join(json.loads(sys.argv[1])["schemes"]))' "$META_JSON")"
 
-SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-if [[ -z "$SDK_DIR" ]]; then
-  echo "ANDROID_HOME or ANDROID_SDK_ROOT must be set" >&2
-  exit 1
-fi
-
+SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 BUILD_TOOLS_DIR="$(ls -d "$SDK_DIR"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
 ANDROID_JAR="$(ls "$SDK_DIR"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)"
 NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1)}}"
@@ -83,11 +79,6 @@ EOF
 
 "$AAPT2" link -I "$ANDROID_JAR" --manifest "$WORK_DIR/AndroidManifest.xml" -o "$WORK_DIR/unaligned.apk"
 
-GO_SRC_DIR="$ROOT_DIR/native/$PLUGIN_ID"
-if [[ ! -d "$GO_SRC_DIR" ]]; then
-  GO_SRC_DIR="$ROOT_DIR/native/bridge"
-fi
-
 declare -A ABI_GOARCH=(
   ["arm64-v8a"]="arm64"
   ["armeabi-v7a"]="arm"
@@ -99,25 +90,37 @@ declare -A ABI_CC=(
   ["x86_64"]="$NDK_BIN/x86_64-linux-android24-clang"
 )
 
+if [[ "$PLUGIN_ID" == "mieru" ]]; then
+  GO_BUILD_DIR="$ROOT_DIR/native/mieru"
+  (cd "$GO_BUILD_DIR" && go mod tidy)
+else
+  GO_BUILD_DIR="$ROOT_DIR/native"
+fi
+
 for ABI in arm64-v8a armeabi-v7a x86_64; do
   mkdir -p "$WORK_DIR/lib/$ABI"
   OUT_SO="$WORK_DIR/lib/$ABI/$BINARY"
-  if [[ -f "$ROOT_DIR/prebuilt/$PLUGIN_ID/$ABI/$BINARY" ]]; then
-    cp "$ROOT_DIR/prebuilt/$PLUGIN_ID/$ABI/$BINARY" "$OUT_SO"
-  else
-    GOARCH="${ABI_GOARCH[$ABI]}"
-    CC_BIN="${ABI_CC[$ABI]}"
-    GOARM_VAL=""
-    if [[ "$GOARCH" == "arm" ]]; then GOARM_VAL="7"; fi
-    (
-      cd "$GO_SRC_DIR"
-      export CGO_ENABLED=1 CC="$CC_BIN" GOOS=android GOARCH="$GOARCH"
-      if [[ -n "$GOARM_VAL" ]]; then export GOARM="$GOARM_VAL"; fi
-      go build -trimpath -ldflags="-s -w -X main.defaultProtocol=$PLUGIN_ID -X main.pluginVersion=$VERSION" \
-        -o "$OUT_SO" .
-    )
-  fi
+  GOARCH="${ABI_GOARCH[$ABI]}"
+  CC_BIN="${ABI_CC[$ABI]}"
+  GOARM_VAL=""
+  if [[ "$GOARCH" == "arm" ]]; then GOARM_VAL="7"; fi
+  (
+    cd "$GO_BUILD_DIR"
+    export CGO_ENABLED=1 CC="$CC_BIN" GOOS=android GOARCH="$GOARCH"
+    if [[ -n "$GOARM_VAL" ]]; then export GOARM="$GOARM_VAL"; fi
+    if [[ "$PLUGIN_ID" == "mieru" ]]; then
+      go build -trimpath -ldflags="-s -w" -o "$OUT_SO" .
+    else
+      go build -trimpath -ldflags="-s -w" -o "$OUT_SO" "./$PLUGIN_ID"
+    fi
+  )
   chmod 0755 "$OUT_SO"
+
+  ENGINE_SO="$ROOT_DIR/engines/$PLUGIN_ID/$ABI/lib${PLUGIN_ID}_engine.so"
+  if [[ -f "$ENGINE_SO" ]]; then
+    cp "$ENGINE_SO" "$WORK_DIR/lib/$ABI/lib${PLUGIN_ID}_engine.so"
+    chmod 0755 "$WORK_DIR/lib/$ABI/lib${PLUGIN_ID}_engine.so"
+  fi
 done
 
 (

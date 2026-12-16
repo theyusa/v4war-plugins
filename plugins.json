@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "versionCode": 100,
+  "version": "1.1.0",
+  "versionCode": 11000,
   "plugins": [
     {
       "id": "dnstt",
@@ -9,7 +9,7 @@
       "schemes": ["dnst", "dnstt"],
       "binary": "libdnstt.so",
       "category": "DNS Tunnel",
-      "engine": "dnstt-client (Go)"
+      "engine": "dnstt-client (bamsoftware/Mygod)"
     },
     {
       "id": "juicity",
@@ -18,7 +18,7 @@
       "schemes": ["juicity"],
       "binary": "libjuicity.so",
       "category": "QUIC",
-      "engine": "juicity-client (Go)"
+      "engine": "juicity-client v0.5.0"
     },
     {
       "id": "mieru",
@@ -27,7 +27,7 @@
       "schemes": ["mieru", "mierus"],
       "binary": "libmieru.so",
       "category": "TCP/UDP",
-      "engine": "mieru client (Go)"
+      "engine": "enfein/mieru v3.41.0"
     },
     {
       "id": "naive",
@@ -36,7 +36,7 @@
       "schemes": ["naive", "naive+https", "naive+quic"],
       "binary": "libnaive.so",
       "category": "HTTP/2 · HTTP/3",
-      "engine": "naiveproxy bridge"
+      "engine": "klzgrad/naiveproxy v154.0.8037.49-5"
     },
     {
       "id": "masterdns",
@@ -45,7 +45,7 @@
       "schemes": ["masterdns", "stormdns"],
       "binary": "libmasterdns.so",
       "category": "DNS Tunnel",
-      "engine": "masterdns bridge (Go)"
+      "engine": "MasterDnsVPN v2026.11.18"
     },
     {
       "id": "slipnet",
@@ -54,7 +54,7 @@
       "schemes": ["slipnet", "slipnet-enc", "slipnet-bundle-enc"],
       "binary": "libslipnet.so",
       "category": "DNS Tunnel",
-      "engine": "slipstream / slipnet bridge (Go)"
+      "engine": "slipstream-rust v0.1.1"
     },
     {
       "id": "tor",
@@ -63,7 +63,7 @@
       "schemes": ["tor"],
       "binary": "libtor.so",
       "category": "Onion",
-      "engine": "tor + pluggable transports bridge"
+      "engine": "GuardianProject tor-android 0.4.9.18.1"
     }
   ]
 }
