@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Packages a single V4War external protocol plugin APK using Android SDK build-tools
+# (aapt2 + zipalign + apksigner) with prebuilt multi-ABI native binaries.
+#
+# Usage: ./scripts/build-plugin-apk.sh <plugin_id> [version] [version_code]
+
+PLUGIN_ID="${1:?usage: build-plugin-apk.sh <plugin_id> [version] [version_code]}"
+VERSION="${2:-$(python3 -c 'import json; d=json.load(open("plugins.json")); print(d["version"])')}"
+VERSION_CODE="${3:-$(python3 -c 'import json; d=json.load(open("plugins.json")); print(d["versionCode"])')}"
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+META_JSON="$(python3 - "$PLUGIN_ID" <<'PY'
+import json, sys
+pid = sys.argv[1].strip().lower()
+data = json.load(open("plugins.json"))
+match = next((p for p in data["plugins"] if p["id"].lower() == pid), None)
+if not match:
+    sys.exit(f"Unknown plugin id: {pid}")
+print(json.dumps(match))
+PY
+)"
+
+PKG="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["package"])' "$META_JSON")"
+LABEL="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["label"])' "$META_JSON")"
+BINARY="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["binary"])' "$META_JSON")"
+SCHEMES="$(python3 -c 'import json,sys; print(",".join(json.loads(sys.argv[1])["schemes"]))' "$META_JSON")"
+
+SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$SDK_DIR" ]]; then
+  echo "ANDROID_HOME or ANDROID_SDK_ROOT must be set" >&2
+  exit 1
+fi
+
+BUILD_TOOLS_DIR="$(ls -d "$SDK_DIR"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
+ANDROID_JAR="$(ls "$SDK_DIR"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)"
+AAPT2="$BUILD_TOOLS_DIR/aapt2"
+ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+
+WORK_DIR="$ROOT_DIR/build/$PLUGIN_ID"
+DIST_DIR="$ROOT_DIR/dist"
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR/lib" "$DIST_DIR"
+
+cat > "$WORK_DIR/AndroidManifest.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="$PKG"
+    android:versionCode="$VERSION_CODE"
+    android:versionName="$VERSION">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <application
+        android:hasCode="false"
+        android:label="$LABEL"
+        android:extractNativeLibs="true">
+        <provider
+            android:name="android.content.ContentProvider"
+            android:authorities="$PKG.plugin"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="tr.theyusa.v4war.plugin.ACTION_PROTOCOL_PLUGIN" />
+            </intent-filter>
+            <meta-data
+                android:name="tr.theyusa.v4war.plugin.protocol_type"
+                android:value="$PLUGIN_ID" />
+            <meta-data
+                android:name="tr.theyusa.v4war.plugin.schemes"
+                android:value="$SCHEMES" />
+            <meta-data
+                android:name="tr.theyusa.v4war.plugin.binary_name"
+                android:value="$BINARY" />
+        </provider>
+    </application>
+</manifest>
+EOF
+
+"$AAPT2" link -I "$ANDROID_JAR" --manifest "$WORK_DIR/AndroidManifest.xml" -o "$WORK_DIR/unaligned.apk"
+
+# Compile Go SPI binary for arm64-v8a, armeabi-v7a, x86_64
+GO_SRC_DIR="$ROOT_DIR/native/$PLUGIN_ID"
+if [[ ! -d "$GO_SRC_DIR" ]]; then
+  GO_SRC_DIR="$ROOT_DIR/native/bridge"
+fi
+
+declare -A ABI_GOARCH=(
+  ["arm64-v8a"]="arm64"
+  ["armeabi-v7a"]="arm"
+  ["x86_64"]="amd64"
+)
+
+for ABI in arm64-v8a armeabi-v7a x86_64; do
+  mkdir -p "$WORK_DIR/lib/$ABI"
+  OUT_SO="$WORK_DIR/lib/$ABI/$BINARY"
+  if [[ -f "$ROOT_DIR/prebuilt/$PLUGIN_ID/$ABI/$BINARY" ]]; then
+    cp "$ROOT_DIR/prebuilt/$PLUGIN_ID/$ABI/$BINARY" "$OUT_SO"
+  else
+    GOARCH="${ABI_GOARCH[$ABI]}"
+    GOARM_VAL=""
+    if [[ "$GOARCH" == "arm" ]]; then GOARM_VAL="7"; fi
+    (
+      cd "$GO_SRC_DIR"
+      CGO_ENABLED=0 GOOS=android GOARCH="$GOARCH" ${GOARM_VAL:+GOARM=$GOARM_VAL} \
+        go build -trimpath -ldflags="-s -w -X main.defaultProtocol=$PLUGIN_ID -X main.pluginVersion=$VERSION" \
+        -o "$OUT_SO" .
+    )
+  fi
+  chmod 0755 "$OUT_SO"
+done
+
+(
+  cd "$WORK_DIR"
+  zip -q -r unaligned.apk lib
+)
+
+"$ZIPALIGN" -f 4 "$WORK_DIR/unaligned.apk" "$WORK_DIR/aligned.apk"
+
+KEYSTORE="${PLUGIN_KEYSTORE_PATH:-$HOME/.android/debug.keystore}"
+KS_PASS="${PLUGIN_KEYSTORE_PASS:-android}"
+KS_ALIAS="${PLUGIN_KEY_ALIAS:-androiddebugkey}"
+KEY_PASS="${PLUGIN_KEY_PASS:-android}"
+
+if [[ ! -f "$KEYSTORE" ]]; then
+  mkdir -p "$(dirname "$KEYSTORE")"
+  keytool -genkeypair -v -keystore "$KEYSTORE" \
+    -storepass "$KS_PASS" -alias "$KS_ALIAS" -keypass "$KEY_PASS" \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=V4War Plugins, O=V4War, C=TR" >/dev/null 2>&1
+fi
+
+OUT_APK="$DIST_DIR/v4war-plugin-$PLUGIN_ID-$VERSION.apk"
+"$APKSIGNER" sign \
+  --ks "$KEYSTORE" \
+  --ks-pass "pass:$KS_PASS" \
+  --ks-key-alias "$KS_ALIAS" \
+  --key-pass "pass:$KEY_PASS" \
+  --out "$OUT_APK" \
+  "$WORK_DIR/aligned.apk"
+
+rm -f "$DIST_DIR"/*.idsig
+echo "Built $OUT_APK"
