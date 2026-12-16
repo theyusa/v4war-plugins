@@ -111,8 +111,9 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     if [[ "$GOARCH" == "arm" ]]; then GOARM_VAL="7"; fi
     (
       cd "$GO_SRC_DIR"
-      CGO_ENABLED=1 CC="$CC_BIN" GOOS=android GOARCH="$GOARCH" ${GOARM_VAL:+GOARM=$GOARM_VAL} \
-        go build -trimpath -ldflags="-s -w -X main.defaultProtocol=$PLUGIN_ID -X main.pluginVersion=$VERSION" \
+      export CGO_ENABLED=1 CC="$CC_BIN" GOOS=android GOARCH="$GOARCH"
+      if [[ -n "$GOARM_VAL" ]]; then export GOARM="$GOARM_VAL"; fi
+      go build -trimpath -ldflags="-s -w -X main.defaultProtocol=$PLUGIN_ID -X main.pluginVersion=$VERSION" \
         -o "$OUT_SO" .
     )
   fi
