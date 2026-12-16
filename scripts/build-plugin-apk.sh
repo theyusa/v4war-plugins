@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Packages a single V4War external protocol plugin APK using Android SDK build-tools
-# (aapt2 + zipalign + apksigner) with prebuilt multi-ABI native binaries.
+# (aapt2 + zipalign + apksigner) and Android NDK C-shared Go PIE native binaries.
 #
 # Usage: ./scripts/build-plugin-apk.sh <plugin_id> [version] [version_code]
 
@@ -37,6 +37,9 @@ fi
 
 BUILD_TOOLS_DIR="$(ls -d "$SDK_DIR"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
 ANDROID_JAR="$(ls "$SDK_DIR"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)"
+NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1)}}"
+NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
 AAPT2="$BUILD_TOOLS_DIR/aapt2"
 ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
 APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
@@ -80,7 +83,6 @@ EOF
 
 "$AAPT2" link -I "$ANDROID_JAR" --manifest "$WORK_DIR/AndroidManifest.xml" -o "$WORK_DIR/unaligned.apk"
 
-# Compile Go SPI binary for arm64-v8a, armeabi-v7a, x86_64
 GO_SRC_DIR="$ROOT_DIR/native/$PLUGIN_ID"
 if [[ ! -d "$GO_SRC_DIR" ]]; then
   GO_SRC_DIR="$ROOT_DIR/native/bridge"
@@ -91,6 +93,11 @@ declare -A ABI_GOARCH=(
   ["armeabi-v7a"]="arm"
   ["x86_64"]="amd64"
 )
+declare -A ABI_CC=(
+  ["arm64-v8a"]="$NDK_BIN/aarch64-linux-android24-clang"
+  ["armeabi-v7a"]="$NDK_BIN/armv7a-linux-androideabi24-clang"
+  ["x86_64"]="$NDK_BIN/x86_64-linux-android24-clang"
+)
 
 for ABI in arm64-v8a armeabi-v7a x86_64; do
   mkdir -p "$WORK_DIR/lib/$ABI"
@@ -99,11 +106,12 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     cp "$ROOT_DIR/prebuilt/$PLUGIN_ID/$ABI/$BINARY" "$OUT_SO"
   else
     GOARCH="${ABI_GOARCH[$ABI]}"
+    CC_BIN="${ABI_CC[$ABI]}"
     GOARM_VAL=""
     if [[ "$GOARCH" == "arm" ]]; then GOARM_VAL="7"; fi
     (
       cd "$GO_SRC_DIR"
-      CGO_ENABLED=0 GOOS=android GOARCH="$GOARCH" ${GOARM_VAL:+GOARM=$GOARM_VAL} \
+      CGO_ENABLED=1 CC="$CC_BIN" GOOS=android GOARCH="$GOARCH" ${GOARM_VAL:+GOARM=$GOARM_VAL} \
         go build -trimpath -ldflags="-s -w -X main.defaultProtocol=$PLUGIN_ID -X main.pluginVersion=$VERSION" \
         -o "$OUT_SO" .
     )
