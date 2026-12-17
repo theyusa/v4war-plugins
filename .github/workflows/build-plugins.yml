@@ -46,6 +46,11 @@ jobs:
         with:
           go-version: "1.25"
 
+      - name: Run Go unit tests
+        run: |
+          (cd native && go test -v ./...)
+          (cd native/mieru && go test -v ./...)
+
       - name: Install Rust Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -148,5 +153,5 @@ jobs:
           else
             gh release create "$TAG" dist/* \
               --title "V4War Protocol Plugins v${VERSION}" \
-              --notes "Real multi-ABI (arm64-v8a, armeabi-v7a, x86_64) protocol engines: Tor 0.4.9.18, Juicity v0.5.0, Mieru v3.41.0, DNSTT, NaiveProxy v154, MasterDnsVPN v2026.11.18, SlipNet/Slipstream v0.1.1."
+              --notes "Real multi-ABI (arm64-v8a, armeabi-v7a, x86_64) protocol engines: Tor 0.4.9.18 (.onion automap, ClientOnly, IsolateDestAddr), Juicity v0.5.0 (IPv6 + SNI/pinning), Mieru v3.41.0 (RFC 1928 UDP ASSOCIATE + mierus/protobuf), DNSTT & SlipNet v0.1.1 (dnst:// + multi-resolver/cert), NaiveProxy v154 (SNI MAP + naive+quic + padding), MasterDnsVPN v2026.11.18 (multi-domain, yptun, compression)."
           fi

@@ -2,16 +2,18 @@ package common
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // PluginConfig captures V4War's runtime SPI inputs (--listen, --uri, --config, V4WAR_PLUGIN_*).
@@ -86,10 +88,39 @@ func (c PluginConfig) ExtraString(key string) string {
 		return strings.TrimSpace(t)
 	case float64:
 		return strconv.FormatInt(int64(t), 10)
+	case int:
+		return strconv.Itoa(t)
+	case int64:
+		return strconv.FormatInt(t, 10)
 	case bool:
 		return strconv.FormatBool(t)
 	default:
 		return strings.TrimSpace(fmt.Sprint(t))
+	}
+}
+
+func (c PluginConfig) ExtraInt(key string, def int) int {
+	if c.ExtraConfig == nil {
+		return def
+	}
+	v, ok := c.ExtraConfig[key]
+	if !ok || v == nil {
+		return def
+	}
+	switch t := v.(type) {
+	case float64:
+		return int(t)
+	case int:
+		return t
+	case int64:
+		return int(t)
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(t)); err == nil {
+			return n
+		}
+		return def
+	default:
+		return def
 	}
 }
 
@@ -106,7 +137,18 @@ func (c PluginConfig) ExtraBool(key string) (bool, bool) {
 		return t, true
 	case string:
 		s := strings.TrimSpace(strings.ToLower(t))
-		return s == "true" || s == "1" || s == "yes", true
+		switch s {
+		case "true", "1", "yes", "on":
+			return true, true
+		case "false", "0", "no", "off":
+			return false, true
+		default:
+			return false, false
+		}
+	case float64:
+		return t != 0, true
+	case int:
+		return t != 0, true
 	default:
 		return false, false
 	}
@@ -128,14 +170,71 @@ func (c PluginConfig) ExtraStringList(key string) []string {
 				out = append(out, s)
 			}
 		}
+	case []string:
+		for _, item := range t {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
 	case string:
-		for _, line := range strings.Split(t, "\n") {
+		for _, line := range strings.FieldsFunc(t, func(r rune) bool {
+			return r == '\n' || r == '\r' || r == ','
+		}) {
 			if s := strings.TrimSpace(line); s != "" {
 				out = append(out, s)
 			}
 		}
 	}
 	return out
+}
+
+// SplitHostPortDefault splits host:port (including bracketed or bare IPv6) and returns defaultPort when omitted.
+func SplitHostPortDefault(raw string, defaultPort int) (string, int) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", defaultPort
+	}
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		return strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"), defaultPort
+	}
+	if h, pStr, err := net.SplitHostPort(s); err == nil {
+		if p, err := strconv.Atoi(pStr); err == nil && p > 0 {
+			return h, p
+		}
+		return h, defaultPort
+	}
+	// Bare IPv6 has multiple colons; single-colon without valid port could be host:
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String(), defaultPort
+	}
+	return s, defaultPort
+}
+
+// DecodeBase64Flexible decodes standard or URL-safe base64, with or without padding, trimming surrounding whitespace.
+func DecodeBase64Flexible(s string) ([]byte, error) {
+	s = strings.TrimSpace(s)
+	var clean strings.Builder
+	clean.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case ' ', '+':
+			clean.WriteByte('-')
+		case '/':
+			clean.WriteByte('_')
+		case '\r', '\n', '\t':
+			continue
+		default:
+			if r >= 128 {
+				return nil, errors.New("non-ascii character in base64")
+			}
+			clean.WriteRune(r)
+		}
+	}
+	trimmed := strings.TrimRight(clean.String(), "=")
+	if trimmed == "" {
+		return nil, errors.New("empty base64 payload")
+	}
+	return base64.RawURLEncoding.DecodeString(trimmed)
 }
 
 func SiblingBinary(name string) string {
@@ -157,22 +256,4 @@ func WorkDir(cfg PluginConfig, tag string) (string, error) {
 		return "", err
 	}
 	return dir, nil
-}
-
-func ExecEngine(binPath string, args []string) error {
-	dir := filepath.Dir(binPath)
-	env := os.Environ()
-	updatedLD := false
-	for i, kv := range env {
-		if strings.HasPrefix(kv, "LD_LIBRARY_PATH=") {
-			env[i] = kv + ":" + dir
-			updatedLD = true
-			break
-		}
-	}
-	if !updatedLD {
-		env = append(env, "LD_LIBRARY_PATH="+dir)
-	}
-	argv := append([]string{binPath}, args...)
-	return syscall.Exec(binPath, argv, env)
 }

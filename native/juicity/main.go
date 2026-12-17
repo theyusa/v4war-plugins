@@ -2,26 +2,22 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/theyusa/v4war-plugins/native/common"
 )
 
-func main() {
-	cfg := common.LoadConfig("juicity")
-	workDir, err := common.WorkDir(cfg, "juicity")
-	if err != nil {
-		log.Fatalf("juicity: workdir failed: %v", err)
-	}
-
+func buildJuicityConfig(cfg common.PluginConfig) (map[string]interface{}, error) {
 	u := cfg.ParseURI()
-	server := cfg.Server
-	if cfg.ServerPort > 0 && server != "" && !strings.Contains(server, ":") {
-		server = fmt.Sprintf("%s:%d", server, cfg.ServerPort)
+	host, port := common.SplitHostPortDefault(cfg.Server, 443)
+	if cfg.ServerPort > 0 {
+		port = cfg.ServerPort
 	}
 	uuid := ""
 	password := ""
@@ -31,8 +27,11 @@ func main() {
 	pinned := ""
 
 	if u != nil {
-		if u.Host != "" {
-			server = u.Host
+		if h := u.Hostname(); h != "" {
+			host = h
+		}
+		if p, err := strconv.Atoi(u.Port()); err == nil && p > 0 {
+			port = p
 		}
 		if u.User != nil {
 			uuid = u.User.Username()
@@ -41,33 +40,61 @@ func main() {
 			}
 		}
 		q := u.Query()
-		if v := q.Get("sni"); v != "" {
+		if v := strings.TrimSpace(q.Get("sni")); v != "" {
 			sni = v
 		}
-		if v := q.Get("congestion_control"); v != "" {
+		if v := strings.TrimSpace(q.Get("congestion_control")); v != "" {
 			cc = v
 		}
-		if v := strings.ToLower(q.Get("allow_insecure")); v == "1" || v == "true" {
+		if v := strings.ToLower(strings.TrimSpace(q.Get("allow_insecure"))); v == "1" || v == "true" {
 			allowInsecure = true
 		}
-		if v := q.Get("pinned_certchain_sha256"); v != "" {
+		if v := strings.TrimSpace(q.Get("pinned_certchain_sha256")); v != "" {
 			pinned = v
 		}
 	}
 
+	if v := cfg.ExtraString("uuid"); v != "" {
+		uuid = v
+	}
+	if v := cfg.ExtraString("password"); v != "" {
+		password = v
+	}
+	if v := cfg.ExtraString("sni"); v != "" {
+		sni = v
+	}
 	if v := cfg.ExtraString("congestion_control"); v != "" {
 		cc = v
+	}
+	if v := cfg.ExtraString("pinned_certchain_sha256"); v != "" {
+		pinned = v
 	}
 	if b, ok := cfg.ExtraBool("allow_insecure"); ok {
 		allowInsecure = b
 	}
-	if sni == "" && server != "" {
-		sni = strings.Split(server, ":")[0]
+
+	if host == "" {
+		return nil, errors.New("juicity: missing server address")
+	}
+	if uuid == "" {
+		return nil, errors.New("juicity: missing uuid")
+	}
+	if password == "" {
+		return nil, errors.New("juicity: missing password")
+	}
+	if sni == "" {
+		sni = host
+	}
+	serverAddr := net.JoinHostPort(host, strconv.Itoa(port))
+
+	listen := strings.TrimSpace(cfg.Listen)
+	if listen == "" {
+		listen = "127.0.0.1:0"
 	}
 
-	clientCfg := map[string]interface{}{
-		"listen":             cfg.Listen,
-		"server":             server,
+	out := map[string]interface{}{
+		"listen":             listen,
+		"server":             serverAddr,
 		"uuid":               uuid,
 		"password":           password,
 		"sni":                sni,
@@ -76,7 +103,21 @@ func main() {
 		"log_level":          "info",
 	}
 	if pinned != "" {
-		clientCfg["pinned_certchain_sha256"] = pinned
+		out["pinned_certchain_sha256"] = pinned
+	}
+	return out, nil
+}
+
+func main() {
+	cfg := common.LoadConfig("juicity")
+	workDir, err := common.WorkDir(cfg, "juicity")
+	if err != nil {
+		log.Fatalf("juicity: workdir failed: %v", err)
+	}
+
+	clientCfg, err := buildJuicityConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	raw, _ := json.MarshalIndent(clientCfg, "", "  ")
@@ -86,7 +127,7 @@ func main() {
 	}
 
 	engine := common.SiblingBinary("libjuicity_engine.so")
-	log.Printf("v4war-plugin[juicity]: starting %s on %s -> %s", engine, cfg.Listen, server)
+	log.Printf("v4war-plugin[juicity]: starting %s on %s -> %v", engine, cfg.Listen, clientCfg["server"])
 	if err := common.ExecEngine(engine, []string{"run", "-c", cfgPath}); err != nil {
 		log.Fatalf("juicity: exec failed: %v", err)
 	}

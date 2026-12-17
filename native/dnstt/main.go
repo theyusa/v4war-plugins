@@ -1,52 +1,102 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"log"
+	"net"
+	"strconv"
 	"strings"
 
 	"github.com/theyusa/v4war-plugins/native/common"
 )
 
-func main() {
-	cfg := common.LoadConfig("dnstt")
-	u := cfg.ParseURI()
-
+func buildDnsttArgs(cfg common.PluginConfig) ([]string, []string, error) {
 	domain := strings.TrimSpace(cfg.Server)
 	pubkey := ""
 	transport := strings.ToLower(cfg.ExtraString("transport"))
 	resolver := cfg.ExtraString("resolver")
 	utlsFP := cfg.ExtraString("utls")
+	backend := strings.ToLower(cfg.ExtraString("backend"))
+	var warnings []string
 
-	if u != nil {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.LinkURI)), "dnst://") {
+		if d, err := common.DecodeDnstLink(cfg.LinkURI); err == nil {
+			if d.Domain != "" {
+				domain = d.Domain
+			}
+			if v := strings.TrimSpace(d.Params["pubkey"]); v != "" {
+				pubkey = v
+			}
+			if d.Backend != "" && backend == "" {
+				backend = d.Backend
+			}
+			if resolver == "" && len(d.Resolvers) > 0 {
+				resolver = d.Resolvers[0]
+			}
+		}
+	} else if u := cfg.ParseURI(); u != nil {
 		q := u.Query()
-		if v := q.Get("domain"); v != "" {
+		if v := strings.TrimSpace(q.Get("domain")); v != "" {
 			domain = v
 		} else if u.Host != "" && domain == "" {
 			domain = u.Hostname()
 		}
-		if v := q.Get("pubkey"); v != "" {
+		if v := strings.TrimSpace(q.Get("pubkey")); v != "" {
 			pubkey = v
 		}
 		switch {
 		case q.Get("doh") != "":
-			transport = "doh"
-			resolver = q.Get("doh")
+			if transport == "" {
+				transport = "doh"
+			}
+			if resolver == "" {
+				resolver = q.Get("doh")
+			}
 		case q.Get("dot") != "":
-			transport = "dot"
-			resolver = q.Get("dot")
+			if transport == "" {
+				transport = "dot"
+			}
+			if resolver == "" {
+				resolver = q.Get("dot")
+			}
 		case q.Get("udp") != "":
-			transport = "udp"
-			resolver = q.Get("udp")
+			if transport == "" {
+				transport = "udp"
+			}
+			if resolver == "" {
+				resolver = q.Get("udp")
+			}
+		case q.Get("resolver") != "":
+			if resolver == "" {
+				resolver = q.Get("resolver")
+			}
+		}
+		if t := strings.ToLower(strings.TrimSpace(q.Get("transport"))); t != "" && cfg.ExtraString("transport") == "" {
+			transport = t
 		}
 		if utlsFP == "" && q.Get("utls") != "" {
 			utlsFP = q.Get("utls")
 		}
 	}
 
-	if transport == "" {
-		transport = "doh"
+	if v := cfg.ExtraString("domain"); v != "" {
+		domain = v
 	}
+	if v := cfg.ExtraString("pubkey"); v != "" {
+		pubkey = v
+	}
+	if backend == "ssh" {
+		warnings = append(warnings, "v4war-plugin[dnstt]: backend=ssh requires chaining an SSH outbound over this DNSTT profile")
+	}
+
+	switch transport {
+	case "", "doh":
+		transport = "doh"
+	case "dot", "udp":
+	default:
+		return nil, warnings, errors.New("dnstt: unsupported transport " + transport)
+	}
+
 	if resolver == "" {
 		switch transport {
 		case "doh":
@@ -56,6 +106,24 @@ func main() {
 		default:
 			resolver = "8.8.8.8:53"
 		}
+	} else if transport == "dot" || transport == "udp" {
+		defPort := 53
+		if transport == "dot" {
+			defPort = 853
+		}
+		h, p := common.SplitHostPortDefault(resolver, defPort)
+		if h != "" {
+			resolver = net.JoinHostPort(h, strconv.Itoa(p))
+		}
+	}
+
+	if domain == "" {
+		return nil, warnings, errors.New("dnstt: missing tunnel domain")
+	}
+
+	listen := strings.TrimSpace(cfg.Listen)
+	if listen == "" {
+		listen = "127.0.0.1:0"
 	}
 
 	var args []string
@@ -73,16 +141,8 @@ func main() {
 	if utlsFP != "" {
 		args = append(args, "-utls", mapUTLS(utlsFP))
 	}
-	if domain == "" {
-		log.Fatalf("dnstt: missing tunnel domain")
-	}
-	args = append(args, domain, cfg.Listen)
-
-	engine := common.SiblingBinary("libdnstt_engine.so")
-	log.Printf("v4war-plugin[dnstt]: starting %s on %s (transport=%s domain=%s)", engine, cfg.Listen, transport, domain)
-	if err := common.ExecEngine(engine, args); err != nil {
-		log.Fatalf("dnstt: exec failed: %v", err)
-	}
+	args = append(args, domain, listen)
+	return args, warnings, nil
 }
 
 func mapUTLS(v string) string {
@@ -94,6 +154,23 @@ func mapUTLS(v string) string {
 	case "none":
 		return "none"
 	default:
-		return fmt.Sprintf("3*Firefox,2*Chrome,1*iOS")
+		return "3*Firefox,2*Chrome,1*iOS"
+	}
+}
+
+func main() {
+	cfg := common.LoadConfig("dnstt")
+	args, warnings, err := buildDnsttArgs(cfg)
+	for _, w := range warnings {
+		log.Print(w)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	engine := common.SiblingBinary("libdnstt_engine.so")
+	log.Printf("v4war-plugin[dnstt]: starting %s on %s", engine, cfg.Listen)
+	if err := common.ExecEngine(engine, args); err != nil {
+		log.Fatalf("dnstt: exec failed: %v", err)
 	}
 }
