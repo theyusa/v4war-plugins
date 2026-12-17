@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
 """Generates plugins-manifest.json consumed by V4War's PluginUpdateChecker."""
+import hashlib
 import json
 import sys
 from pathlib import Path
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(262144), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def main() -> None:
@@ -29,6 +38,7 @@ def main() -> None:
                 "versionCode": catalog["versionCode"],
                 "downloadUrl": f"https://github.com/{repo}/releases/download/{tag}/{apk_name}",
                 "size": apk_path.stat().st_size,
+                "sha256": _sha256_file(apk_path),
             }
 
     out = dist_dir / "plugins-manifest.json"
