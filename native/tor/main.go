@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net/url"
@@ -17,17 +19,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("tor: workdir failed: %v", err)
 	}
-	dataDir := filepath.Join(workDir, "data")
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		log.Fatalf("tor: datadir failed: %v", err)
-	}
 
 	var torrc strings.Builder
 	fmt.Fprintf(&torrc, "SocksPort %s\n", cfg.Listen)
-	fmt.Fprintf(&torrc, "DataDirectory %s\n", dataDir)
-	torrc.WriteString("AvoidDiskWrites 1\n")
-	torrc.WriteString("DisableNetwork 0\n")
-	torrc.WriteString("Log notice stdout\n")
 
 	if useIPv6, ok := cfg.ExtraBool("use_ipv6"); ok && useIPv6 {
 		torrc.WriteString("ClientUseIPv6 1\n")
@@ -42,6 +36,29 @@ func main() {
 			}
 		}
 	}
+
+	dataBase := strings.TrimSpace(os.Getenv("V4WAR_PLUGIN_DATA_DIR"))
+	if dataBase == "" {
+		dataBase = workDir
+	}
+	profileHash := sha256.Sum256([]byte("tor|" + cfg.LinkURI + "|" + strings.Join(bridges, ";")))
+	dataDir := filepath.Join(dataBase, "tor-data-"+hex.EncodeToString(profileHash[:6]))
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		log.Fatalf("tor: datadir failed: %v", err)
+	}
+	fmt.Fprintf(&torrc, "DataDirectory %s\n", dataDir)
+	torrc.WriteString("AvoidDiskWrites 1\n")
+	torrc.WriteString("DisableNetwork 0\n")
+	torrc.WriteString("Log notice stdout\n")
+	torrc.WriteString("SocksTimeout 120\n")
+	torrc.WriteString("DormantCanceledByStartup 1\n")
+	torrc.WriteString("DormantOnFirstStartup 0\n")
+	torrc.WriteString("DormantTimeoutDisabledByIdleStreams 1\n")
+	torrc.WriteString("KeepalivePeriod 60\n")
+	torrc.WriteString("CircuitBuildTimeout 30\n")
+	torrc.WriteString("LearnCircuitBuildTimeout 1\n")
+	torrc.WriteString("NumEntryGuards 3\n")
+	torrc.WriteString("ConnectionPadding auto\n")
 	if len(bridges) > 0 {
 		torrc.WriteString("UseBridges 1\n")
 		for _, b := range bridges {
