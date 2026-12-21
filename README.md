@@ -29,6 +29,10 @@ All 7 plugins ship **multi-ABI native binaries** (`arm64-v8a`, `armeabi-v7a`, `x
 
 > Importing a `juicity://`, `dnstt://`, `tor://`, `mieru://`, `naive://`, `slipnet://`, or `masterdns://` link when that plugin is not yet installed automatically navigates to **Protocol Plugins** and highlights the required plugin card.
 
+### V4War 3.0.4 compatibility
+
+Install each plugin once per Android user. V4War stable and debug builds share the same plugin APKs. If you installed V4War 3.0.3, update the app to 3.0.4 before updating plugins. The 1.2.2 release pipeline verifies each APK against the permanent plugin signing certificate before uploading it.
+
 ### Manual / F-Droid Flavor Installation
 On the **F-Droid** flavor (`BuildConfig.IN_APP_UPDATER = false`), tapping **Get Plugin / Update** opens [GitHub Releases](https://github.com/theyusa/v4war-plugins/releases) in your browser so you can install the APK manually.
 
@@ -60,8 +64,8 @@ Requires **Go 1.25+**, **Rust** (`aarch64-linux-android`, `armv7-linux-androidea
 ```bash
 chmod +x scripts/fetch-engines.sh scripts/build-plugin-apk.sh
 ./scripts/fetch-engines.sh all
-./scripts/build-plugin-apk.sh tor 1.1.0 11000
-python3 scripts/generate-manifest.py 1.1.0 plugins-v1.1.0 theyusa/v4war-plugins
+./scripts/build-plugin-apk.sh tor 1.2.2 10202
+python3 scripts/generate-manifest.py 1.2.2 plugins-v1.2.2 theyusa/v4war-plugins
 ```
 
 To sign locally with the release key instead of the debug fallback key:

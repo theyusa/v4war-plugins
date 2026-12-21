@@ -135,6 +135,11 @@ KS_PASS="${PLUGIN_KEYSTORE_PASS:-android}"
 KS_ALIAS="${PLUGIN_KEY_ALIAS:-androiddebugkey}"
 KEY_PASS="${PLUGIN_KEY_PASS:-android}"
 
+if [[ "${VERIFY_PLUGIN_RELEASE:-0}" == 1 && ! -s "${PLUGIN_KEYSTORE_PATH:-}" ]]; then
+  echo "Missing permanent plugin keystore" >&2
+  exit 1
+fi
+
 if [[ ! -f "$KEYSTORE" ]]; then
   mkdir -p "$(dirname "$KEYSTORE")"
   keytool -genkeypair -v -keystore "$KEYSTORE" \
@@ -151,6 +156,16 @@ OUT_APK="$DIST_DIR/v4war-plugin-$PLUGIN_ID-$VERSION.apk"
   --key-pass "pass:$KEY_PASS" \
   --out "$OUT_APK" \
   "$WORK_DIR/aligned.apk"
+
+if [[ "${VERIFY_PLUGIN_RELEASE:-0}" == 1 ]]; then
+  expected="f84f9597aeb22db18d7d030df08b3a2f764b03aea3cfc55260a719fccdb3791d"
+  actual=$("$APKSIGNER" verify --print-certs "$OUT_APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($NF) }')
+  if [[ "$actual" != "$expected" ]]; then
+    echo "Unexpected signing certificate for $PLUGIN_ID" >&2
+    exit 1
+  fi
+  echo "Verified release signer for $PLUGIN_ID"
+fi
 
 rm -f "$DIST_DIR"/*.idsig
 echo "Built $OUT_APK"

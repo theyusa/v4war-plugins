@@ -18,9 +18,9 @@ on:
           - slipnet
           - tor
       version:
-        description: "Release SemVer version (e.g. 1.1.0)"
+        description: "Release SemVer version (e.g. 1.2.2)"
         required: true
-        default: "1.1.0"
+        default: "1.2.2"
         type: string
       publish_release:
         description: "Publish GitHub Release with APKs & plugins-manifest.json"
@@ -75,25 +75,34 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "SDK=$SDK NDK=$NDK_DIR"
 
-      - name: Decode release keystore (if configured)
+      - name: Load permanent plugin signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.PLUGIN_KEYSTORE_BASE64 }}
         run: |
-          if [[ -n "$KEYSTORE_BASE64" ]]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > /tmp/plugin-release.jks
-            echo "PLUGIN_KEYSTORE_PATH=/tmp/plugin-release.jks" >> "$GITHUB_ENV"
-          fi
+          : "${KEYSTORE_BASE64:?Missing PLUGIN_KEYSTORE_BASE64}"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/plugin-release.jks"
+          echo "PLUGIN_KEYSTORE_PATH=$RUNNER_TEMP/plugin-release.jks" >> "$GITHUB_ENV"
 
       - name: Resolve version & plugin targets
         id: meta
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          VERSION="${{ github.event.inputs.version }}"
+          VERSION="$INPUT_VERSION"
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME#plugins-v}"
           fi
-          VERSION="${VERSION:-1.1.0}"
+          VERSION="${VERSION:-1.2.2}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           IFS='.' read -r MAJ MIN PAT <<< "${VERSION%%-*}"
           VER_CODE=$(( ${MAJ:-1}*10000 + ${MIN:-0}*100 + ${PAT:-0} ))
+          python3 - "$VERSION" "$VER_CODE" <<'PY'
+          import json, sys
+          catalog = json.load(open("plugins.json"))
+          if [catalog["version"], str(catalog["versionCode"])] != sys.argv[1:]:
+              sys.exit("Version or Android version code differs from plugins.json")
+          PY
           TAG="plugins-v${VERSION}"
           SELECTED="${{ github.event.inputs.plugin }}"
           SELECTED="${SELECTED:-all}"
@@ -119,6 +128,7 @@ jobs:
           PLUGIN_KEY_ALIAS: ${{ secrets.PLUGIN_KEY_ALIAS }}
           PLUGIN_KEY_PASS: ${{ secrets.PLUGIN_KEY_PASS }}
         run: |
+          export VERIFY_PLUGIN_RELEASE=1
           SELECTED="${{ steps.meta.outputs.selected }}"
           VERSION="${{ steps.meta.outputs.version }}"
           VER_CODE="${{ steps.meta.outputs.version_code }}"
@@ -149,9 +159,9 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           VERSION="${{ steps.meta.outputs.version }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* \
-              --title "V4War Protocol Plugins v${VERSION}" \
-              --notes "Real multi-ABI (arm64-v8a, armeabi-v7a, x86_64) protocol engines: Tor 0.4.9.18 (.onion automap, ClientOnly, IsolateDestAddr), Juicity v0.5.0 (IPv6 + SNI/pinning), Mieru v3.41.0 (RFC 1928 UDP ASSOCIATE + mierus/protobuf), DNSTT & SlipNet v0.1.1 (dnst:// + multi-resolver/cert), NaiveProxy v154 (SNI MAP + naive+quic + padding), MasterDnsVPN v2026.11.18 (multi-domain, yptun, compression)."
+            echo "::error::Release $TAG already exists. Use a new version."
+            exit 1
           fi
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "V4War Protocol Plugins v$VERSION" \
+            --notes "Signed protocol plugins for V4War. Install each plugin once to use it in both stable and debug builds. See the README for setup instructions."
