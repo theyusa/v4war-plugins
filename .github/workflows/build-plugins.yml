@@ -77,11 +77,17 @@ jobs:
 
       - name: Load permanent plugin signing key
         env:
+          PLUGIN_KEYSTORE_PASS: ${{ secrets.PLUGIN_KEYSTORE_PASS }}
+          PLUGIN_KEY_ALIAS: ${{ secrets.PLUGIN_KEY_ALIAS }}
           KEYSTORE_BASE64: ${{ secrets.PLUGIN_KEYSTORE_BASE64 }}
         run: |
           : "${KEYSTORE_BASE64:?Missing PLUGIN_KEYSTORE_BASE64}"
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/plugin-release.jks"
+          set -o pipefail
+          signer=$(keytool -exportcert -keystore "$RUNNER_TEMP/plugin-release.jks" -alias "$PLUGIN_KEY_ALIAS" -storepass:env PLUGIN_KEYSTORE_PASS | sha256sum | cut -d' ' -f1)
+          echo "Plugin certificate SHA-256: $signer"
+          [[ "$signer" == "f84f9597aeb22db18d7d030df08b3a2f764b03aea3cfc55260a719fccdb3791d" ]] || exit 1
           echo "PLUGIN_KEYSTORE_PATH=$RUNNER_TEMP/plugin-release.jks" >> "$GITHUB_ENV"
 
       - name: Resolve version & plugin targets

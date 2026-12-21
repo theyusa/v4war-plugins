@@ -159,9 +159,9 @@ OUT_APK="$DIST_DIR/v4war-plugin-$PLUGIN_ID-$VERSION.apk"
 
 if [[ "${VERIFY_PLUGIN_RELEASE:-0}" == 1 ]]; then
   expected="f84f9597aeb22db18d7d030df08b3a2f764b03aea3cfc55260a719fccdb3791d"
-  actual=$("$APKSIGNER" verify --print-certs "$OUT_APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($NF) }')
+  actual=$("$APKSIGNER" verify --print-certs "$OUT_APK" | awk '/^Signer .* certificate SHA-256 digest:/ { print tolower($NF) }' | sort -u)
   if [[ "$actual" != "$expected" ]]; then
-    echo "Unexpected signing certificate for $PLUGIN_ID" >&2
+    echo "Unexpected signing certificate for $PLUGIN_ID: ${actual:-no digest found}" >&2
     exit 1
   fi
   echo "Verified release signer for $PLUGIN_ID"
