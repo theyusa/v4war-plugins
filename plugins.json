@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "versionCode": 10200,
+  "version": "1.2.1",
+  "versionCode": 10201,
   "plugins": [
     {
       "id": "dnstt",
