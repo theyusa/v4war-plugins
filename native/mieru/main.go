@@ -485,6 +485,12 @@ func handleUDPAssociate(ctrl net.Conn, mc mieruclient.ClientNetworkService) {
 	wg.Wait()
 }
 
+func clientConfig(profile *appctlpb.ClientProfile) *mieruclient.ClientConfig {
+	// Mieru installs NilDNSResolver when Resolver is omitted. Domain-based
+	// server endpoints then fail before either TCP or UDP can dial.
+	return &mieruclient.ClientConfig{Profile: profile, Resolver: net.DefaultResolver}
+}
+
 func main() {
 	cfg := common.LoadConfig("mieru")
 	profile, targetDesc, err := buildMieruProfile(cfg)
@@ -493,7 +499,7 @@ func main() {
 	}
 
 	mc := mieruclient.NewClient()
-	if err := mc.Store(&mieruclient.ClientConfig{Profile: profile}); err != nil {
+	if err := mc.Store(clientConfig(profile)); err != nil {
 		log.Fatalf("mieru: store config failed: %v", err)
 	}
 	if err := mc.Start(); err != nil {

@@ -17,6 +17,26 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestServerHostnameResolution(t *testing.T) {
+	for _, transport := range []string{"TCP", "UDP"} {
+		profile, _, err := buildMieruProfile(common.PluginConfig{
+			LinkURI: "mierus://alice:secret@localhost?port=9000&protocol=" + transport,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := clientConfig(profile)
+		if cfg.Resolver == nil {
+			t.Fatal("missing endpoint resolver")
+		}
+		host := cfg.Profile.GetServers()[0].GetDomainName()
+		ips, err := cfg.Resolver.LookupIP(context.Background(), "ip", host)
+		if err != nil || len(ips) == 0 || !ips[0].IsLoopback() {
+			t.Fatalf("%s: localhost resolution: %v %v", transport, ips, err)
+		}
+	}
+}
+
 func TestBuildMieruProfileLinksAndBindings(t *testing.T) {
 	tpBytes, err := proto.Marshal(&appctlpb.TrafficPattern{
 		Seed: proto.Int32(42),
